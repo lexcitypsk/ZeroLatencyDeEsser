@@ -1,0 +1,21 @@
+# Build output
+build/
+build-*/
+cmake-build-*/
+
+# Installer staging and artefacts
+installer/dist/
+installer/stage/
+installer/pkg-root/
+installer/dmg-stage/
+installer/*.pkg
+installer/*.dmg
+
+# macOS
+.DS_Store
+
+# Editors / tooling
+.vscode/
+*.dSYM/
+*.o
+compile_commands.json

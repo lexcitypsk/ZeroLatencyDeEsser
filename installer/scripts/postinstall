@@ -1,0 +1,54 @@
+#!/bin/bash
+# Post-install:
+#  - strip quarantine attributes from the installed plug-ins;
+#  - move legacy per-user copies (from manual ./build.sh installs) out of the
+#    host scan folders into a backup folder, so hosts don't show duplicates;
+#  - refresh the per-user AudioComponent cache so Logic Pro picks up the AU.
+set -u
+
+clean_item() {
+    local item="$1"
+    if [ -e "$item" ]; then
+        xattr -cr "$item" 2>/dev/null || true
+    fi
+}
+
+SYSTEM_VST3="/Library/Audio/Plug-Ins/VST3/DeEsser.vst3"
+SYSTEM_AU="/Library/Audio/Plug-Ins/Components/DeEsser.component"
+
+# System-wide copies (where the package installs).
+clean_item "$SYSTEM_VST3"
+clean_item "$SYSTEM_AU"
+
+CONSOLE_USER="$(stat -f %Su /dev/console 2>/dev/null || true)"
+if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ]; then
+    CONSOLE_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    if [ -n "$CONSOLE_HOME" ]; then
+        # Legacy per-user copies from manual dev installs (./build.sh).
+        # Only move them aside when the system-wide copy was installed, so we
+        # never leave the user without a working plug-in.
+        LEGACY_VST3="$CONSOLE_HOME/Library/Audio/Plug-Ins/VST3/DeEsser.vst3"
+        LEGACY_AU="$CONSOLE_HOME/Library/Audio/Plug-Ins/Components/DeEsser.component"
+        BACKUP_DIR="$CONSOLE_HOME/Library/Audio/Plug-Ins/DeEsser-UserCopies-Backup"
+        MOVED=0
+        if [ -e "$SYSTEM_VST3" ] && [ -e "$LEGACY_VST3" ]; then
+            mkdir -p "$BACKUP_DIR" 2>/dev/null
+            rm -rf "$BACKUP_DIR/DeEsser.vst3" 2>/dev/null
+            if mv "$LEGACY_VST3" "$BACKUP_DIR/DeEsser.vst3" 2>/dev/null; then
+                MOVED=1
+            fi
+        fi
+        if [ -e "$SYSTEM_AU" ] && [ -e "$LEGACY_AU" ]; then
+            mkdir -p "$BACKUP_DIR" 2>/dev/null
+            rm -rf "$BACKUP_DIR/DeEsser.component" 2>/dev/null
+            if mv "$LEGACY_AU" "$BACKUP_DIR/DeEsser.component" 2>/dev/null; then
+                MOVED=1
+            fi
+        fi
+        if [ "$MOVED" -eq 1 ] && [ -d "$BACKUP_DIR" ]; then
+            chown -R "$CONSOLE_USER" "$BACKUP_DIR" 2>/dev/null || true
+        fi
+    fi
+    killall -u "$CONSOLE_USER" AudioComponentRegistrar 2>/dev/null || true
+fi
+exit 0

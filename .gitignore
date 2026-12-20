@@ -6,6 +6,7 @@ cmake-build-*/
 # Installer staging and artefacts
 installer/dist/
 installer/stage/
+installer/windows/stage/
 installer/pkg-root/
 installer/dmg-stage/
 installer/*.pkg

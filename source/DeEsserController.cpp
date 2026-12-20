@@ -1,5 +1,8 @@
 #include "DeEsserController.h"
 #include "DeEsserView.h"
+#if defined(_WIN32)
+#include "DeEsserViewWin.h"
+#endif
 #include "DeEsserIDs.h"
 #include "base/source/fstreamer.h"
 
@@ -166,7 +169,14 @@ tresult PLUGIN_API DeEsserController::getState(IBStream* state)
 IPlugView* PLUGIN_API DeEsserController::createView(FIDString name)
 {
     if (name && strcmp(name, "editor") == 0)
+    {
+#if defined(_WIN32)
+        // Windows: native editor view via HWND + GDI+.
+        return new DeEsserViewWin(this);
+#else
         return new DeEsserView(this);
+#endif
+    }
     return nullptr;
 }
 

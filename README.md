@@ -1,11 +1,11 @@
 # Zero-Latency De-Esser (VST3 + AU)
 
-Де-ессер (подавитель шипящих/свистящих) для macOS с **настоящей нулевой задержкой**
-и собственной нативной панелью. Подходит для записи, трекинга и живой работы в
-сессии — там, где look-ahead де-ессеры добавляют задержку и мешают играть.
+Де-ессер (подавитель шипящих/свистящих) для macOS и Windows с **настоящей нулевой
+задержкой** и собственной нативной панелью. Подходит для записи, трекинга и живой
+работы в сессии — там, где look-ahead де-ессеры добавляют задержку и мешают играть.
 
-Форматы: **VST3** и **AU** (Audio Unit, грузится в Logic Pro как обычный эффект).
-Vendor в DAW: **CDXXXVI**.
+Форматы: **VST3** (macOS + Windows x64) и **AU** (macOS, Audio Unit — грузится в
+Logic Pro как обычный эффект). Vendor в DAW: **CDXXXVI**.
 
 ## Скачать / Download
 
@@ -13,6 +13,12 @@ Vendor в DAW: **CDXXXVI**.
   — VST3 + Audio Unit, universal (**Apple Silicon + Intel**), macOS 11.0+.
 - **Образ с установщиком:** [`ZeroLatencyDeEsser-1.0.0.dmg`](https://github.com/lexcitypsk/ZeroLatencyDeEsser/releases/download/v1.0.0/ZeroLatencyDeEsser-1.0.0.dmg)
   — `.pkg`, памятка и `Fix Gatekeeper.command` для неподписанной сборки.
+- **Windows (VST3, 64-bit):** [`ZeroLatencyDeEsser-1.0.0-windows-x64-setup.exe`](https://github.com/lexcitypsk/ZeroLatencyDeEsser/releases/download/v1.0.0/ZeroLatencyDeEsser-1.0.0-windows-x64-setup.exe)
+  — установщик в `C:\Program Files\Common Files\VST3`, Windows 10/11 x64, без VC++
+  Redistributable (статический CRT).
+- **Windows portable:** [`ZeroLatencyDeEsser-1.0.0-windows-x64.zip`](https://github.com/lexcitypsk/ZeroLatencyDeEsser/releases/download/v1.0.0/ZeroLatencyDeEsser-1.0.0-windows-x64.zip)
+  — `ZeroLatencyDeEsser.vst3` + `portable-install.cmd` для установки только текущему
+  пользователю (без прав администратора).
 
 Все релизы: [github.com/lexcitypsk/ZeroLatencyDeEsser/releases](https://github.com/lexcitypsk/ZeroLatencyDeEsser/releases)
 
@@ -21,7 +27,8 @@ Vendor в DAW: **CDXXXVI**.
 ## Интерфейс
 
 Панель **560 × 480** в той же тёмной теме, что и `ZeroLatencyLimiter` (фон `#1C1C1F`,
-акцент `#0A84FF`, системный SF, вся отрисовка — нативный AppKit/NSView без VSTGUI).
+акцент `#0A84FF`; на macOS — системный SF и нативный AppKit/NSView, на Windows —
+Segoe UI и owner-drawn HWND с GDI+/GDI, без VSTGUI).
 
 - **Sibilance analyzer** — живой анализатор спектра, как в FabFilter Pro-DS: видно,
   какая область сигнала реально обрабатывается де-ессером.
@@ -139,8 +146,11 @@ Parallel mode:  out = (in − band) + band·gain          режет тольк�
 ## Совместимость
 
 - **macOS:** 11.0+ (deployment target; universal `arm64` + `x86_64`)
+- **Windows:** 10/11 x64 (один самодостаточный `ZeroLatencyDeEsser.vst3`, статический
+  CRT — VC++ Redistributable не требуется)
 - **Форматы:** VST3 (`com.example.deesser`), AU (`aufx / dees / ZDES`, `.component`)
-- **DAW:** Logic Pro, Ableton Live 12 и другие хосты с поддержкой AU/VST3
+- **DAW:** Logic Pro, Ableton Live 12, Cubase/Nuendo, Studio One, REAPER, Bitwig,
+  FL Studio и другие хосты с поддержкой AU/VST3
 - **Панель:** 560 × 480, масштабируется хостом (HiDPI/Retina)
 
 ## Сборка и установка
@@ -221,6 +231,35 @@ GR-метр), обратную связь «панель → контролле�
 `ui_preview.png`, `ui_preview_full.png`, `ui_preview_bypassed.png`,
 `ui_preview_analyzer.png`, `ui_preview_analyzer_full.png`.
 
+### Сборка для Windows (VST3 x64)
+
+Windows-версия собирается из тех же исходников: общий DSP/контроллер и
+owner-drawn редактор `source/DeEsserViewWin.cpp` (HWND + GDI+, без VSTGUI).
+CI — `.github/workflows/windows.yml` (`windows-latest`, MSVC, NSIS): собирает
+`ZeroLatencyDeEsser.vst3`, гоняет DSP-тест и VST3 load/UI smoke-тест (загружает
+DLL как DAW, открывает редактор, кликает Bypass/Mode/слайдер, вводит `3.5 kHz`,
+пишет `deesser_editor.png`), пакует portable-zip и NSIS-установщик.
+
+Локально (Visual Studio 2022 + CMake 3.25+ + NSIS 3):
+
+```powershell
+git clone --recurse-submodules https://github.com/steinbergmedia/vst3sdk.git ..\vst3sdk
+powershell -ExecutionPolicy Bypass -File installer\windows\build-windows.ps1
+```
+
+Скрипт собирает плагин и тесты, запускает smoke-тест и кладёт в `installer\dist\`:
+
+- `ZeroLatencyDeEsser-1.0.0-windows-x64-setup.exe` — установщик для всех
+  пользователей в `C:\Program Files\Common Files\VST3` (плюс запись в
+  «Программы и компоненты» и деинсталлятор);
+- `ZeroLatencyDeEsser-1.0.0-windows-x64.zip` — portable-комплект с
+  `portable-install.cmd` (`%LOCALAPPDATA%\Programs\Common\VST3`).
+
+Ручная установка уже собранного файла:
+`powershell -File installer\install-windows.ps1 [-AllUsers] [-Source <path>]`.
+После установки перезапустите DAW и нажмите Rescan; плагин появится как
+**Zero-Latency De-Esser** (vendor **CDXXXVI**).
+
 ## Подключение в DAW
 
 **Logic Pro**
@@ -229,6 +268,10 @@ GR-метр), обратную связь «панель → контролле�
 
 **Ableton Live 12**
 `Preferences → Plug-Ins → VST3 → Rescan` → `Audio Effects → Zero-Latency De-Esser`.
+
+**Windows (Cubase / Nuendo / Studio One / REAPER / Bitwig / FL Studio)**
+`Studio → VST Plug-in Manager → Rescan All` (Cubase/Nuendo) либо
+`Preferences → Plug-Ins → VST3 → Rescan` (REAPER) → `CDXXXVI → Zero-Latency De-Esser`.
 
 ## Структура
 
@@ -239,15 +282,21 @@ source/DeEsserController.h/.cpp VST3-контроллер (9 параметро�
                                 владеет AnalyzerTap и отдаёт его процессору через IAnalyzerPeer
 source/DeEsserAnalyzer.h        AnalyzerTap (lock-free SPSC-кольцо) + IAnalyzerPeer
 source/DeEsserView.h/.mm        AppKit-редактор: IPlugView + NSView-панель и контролы
-source/DeEsserAnalyzerView.h    ZDAnalyzerView: анализатор спектра (FFT 8192, Hann, UI-поток)
+source/DeEsserViewWin.h/.cpp    Windows-редактор: IPlugView + HWND/GDI+ (анализатор, слайдеры, поля ввода)
+source/DeEsserAnalyzerView.h    ZDAnalyzerView: анализатор спектра (FFT 8192, Hann, UI-поток, macOS)
 source/DeEsserTheme.h           палитра, типографика и метрики панели
 source/PluginFactory.cpp        VST3 factory
 source/au-info.plist            AU metadata (aufx/dees/ZDES)
 source/fix_vst3_plist.py        исправление Info.plist VST3 + мин. версия macOS
 tests/dsp_test.cpp              автономные DSP-тесты (без DAW)
-tests/ui_preview.mm             UI-тест синхронизации + off-screen скриншоты
+tests/ui_preview.mm             UI-тест синхронизации + off-screen скриншоты (macOS)
+tests/vst3_load_test.cpp        Windows smoke-тест: загрузка VST3, редактор HWND/GDI+, клики и ввод
 docs/ui*.png                    снимки панели (обычный вид, bypass, анализатор Parallel/Full)
-CMakeLists.txt                  сборка VST3 + AU + тесты + UI-preview
+CMakeLists.txt                  сборка VST3 (macOS/Windows) + AU + тесты + UI-preview
+.github/workflows/windows.yml   CI: Windows VST3 + DSP/UI-тесты + NSIS-установщик + релизные ассеты
+installer/windows/              NSIS-скрипт, portable cmd, build-windows.ps1, README для Windows
+installer/icon/CDXXXVI.ico      иконка установщика Windows
+installer/install-windows.ps1   установка собранного .vst3 в per-user или общую папку VST3
 build.sh                        сборка, тесты, установка, auval
 installer/build-installer.sh    сборка .pkg + .dmg (universal arm64 + x86_64)
 installer/scripts/postinstall   postinstall пакета (quarantine, дубли, кэш AU)

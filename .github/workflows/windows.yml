@@ -1,0 +1,129 @@
+name: Windows (VST3 + installer)
+
+on:
+  workflow_dispatch:
+  push:
+    # Tags build the release assets. Branches rebuild on every push; the job is
+    # cheap enough that a paths filter (which would also filter tag pushes) is
+    # not worth the surprise.
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build VST3 and NSIS installer
+    runs-on: windows-latest
+
+    env:
+      VST3SDK_ROOT: ${{ github.workspace }}\..\vst3sdk
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Steinberg VST3 SDK
+        shell: pwsh
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules `
+            https://github.com/steinbergmedia/vst3sdk.git "$env:VST3SDK_ROOT"
+          if ($LASTEXITCODE -ne 0) { throw "VST3 SDK clone failed" }
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build-win -A x64 `
+                -DVST3SDK_ROOT="$env:VST3SDK_ROOT" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
+
+      - name: Build plug-in, DSP test, and VST3 load/UI test
+        shell: pwsh
+        run: |
+          cmake --build build-win --config Release --target DeEsser deesser_dsp_test deesser_vst3_load_test
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+
+      - name: Run DSP regression test
+        shell: pwsh
+        run: |
+          $test = Get-ChildItem build-win -Recurse -Filter deesser_dsp_test.exe | Select-Object -First 1
+          if (-not $test) { throw "deesser_dsp_test.exe not found" }
+          & $test.FullName
+          if ($LASTEXITCODE -ne 0) { throw "DSP test failed" }
+
+      - name: Run VST3 load + UI (GDI+) smoke test
+        shell: pwsh
+        run: |
+          $test = Get-ChildItem build-win -Recurse -Filter deesser_vst3_load_test.exe | Select-Object -First 1
+          if (-not $test) { throw "deesser_vst3_load_test.exe not found" }
+
+          $vst3 = Get-ChildItem build-win -Recurse -Filter ZeroLatencyDeEsser.vst3 |
+                  Where-Object { -not $_.PSIsContainer } |
+                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $vst3) { throw "Built plug-in not found" }
+          Write-Host "Plug-in under test: $($vst3.FullName)"
+
+          $png = Join-Path $env:GITHUB_WORKSPACE "deesser_editor.png"
+          & $test.FullName $vst3.FullName $png
+          if ($LASTEXITCODE -ne 0) { throw "VST3 load/UI test failed" }
+
+          if (Test-Path $png) {
+            Write-Host "Editor screenshot: $png"
+            Get-Item $png | Format-List Name, Length
+          } else {
+            Write-Host "WARN: no editor screenshot was produced"
+          }
+
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+
+      - name: Collect plug-in, pack portable zip and installer
+        shell: pwsh
+        run: |
+          $vst3 = Get-ChildItem build-win -Recurse -Filter ZeroLatencyDeEsser.vst3 |
+                  Where-Object { -not $_.PSIsContainer } |
+                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $vst3) { throw "Built plug-in not found" }
+          Write-Host "Plug-in: $($vst3.FullName) ($([math]::Round($vst3.Length/1MB,2)) MB)"
+
+          $dist = "installer\dist"
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+
+          # Portable per-user zip
+          New-Item -ItemType Directory -Path stage -Force | Out-Null
+          Copy-Item $vst3.FullName "stage\ZeroLatencyDeEsser.vst3"
+          Copy-Item "installer\windows\portable-install.cmd"   stage
+          Copy-Item "installer\windows\portable-uninstall.cmd" stage
+          Copy-Item "installer\windows\README.txt"             stage
+          Compress-Archive -Path "stage\*" -DestinationPath "$dist\ZeroLatencyDeEsser-1.0.0-windows-x64.zip" -Force
+
+          # Regular Windows installer (.exe)
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" `
+              "-DPLUGIN_SRC=$($vst3.FullName)" `
+              "-DOUT_FILE=$((Resolve-Path $dist).Path)\ZeroLatencyDeEsser-1.0.0-windows-x64-setup.exe" `
+              "installer\windows\ZeroLatencyDeEsser.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+
+          Get-ChildItem $dist | Format-Table Name, Length -AutoSize
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeroLatencyDeEsser-windows-x64
+          path: installer/dist/*
+          if-no-files-found: error
+
+      - name: Upload editor screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeroLatencyDeEsser-windows-editor
+          path: deesser_editor.png
+          if-no-files-found: warn
+
+      - name: Attach artifacts to the release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/dist/*
+          fail_on_unmatched_files: true

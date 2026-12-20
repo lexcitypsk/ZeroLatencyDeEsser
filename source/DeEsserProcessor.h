@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cmath>
 
 #include "public.sdk/source/vst/vstaudioeffect.h"
 #include "pluginterfaces/base/ibstream.h"
@@ -105,7 +106,8 @@ private:
         // RBJ band-pass, 0 dB constant peak gain.
         void set(float f0, float q, float fs)
         {
-            const double w0 = 2.0 * M_PI * f0 / fs;
+            // Literal pi: MSVC does not define M_PI without _USE_MATH_DEFINES.
+            const double w0 = 2.0 * 3.14159265358979323846 * f0 / fs;
             const double cosw0 = std::cos(w0);
             const double alpha = std::sin(w0) / (2.0 * q);
             const double a0 = 1.0 + alpha;

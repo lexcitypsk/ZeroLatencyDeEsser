@@ -55,9 +55,28 @@ using namespace Steinberg::Vst::DeEsser;
 constexpr double kSampleRate = 48000.0;
 constexpr Steinberg::int32 kBlockSize = 512;
 
-// The PNG encoder GDI+ ships with (from the Windows Imaging Component).
-static const GUID kPngEncoder =
-    {0x54540973, 0x2CCD, 0x4675, {0xAC, 0x85, 0x67, 0x8A, 0x4E, 0x8D, 0xC3, 0xCA}};
+// Look up the PNG encoder installed with GDI+ instead of hard-coding a CLSID
+// (the WIC/GDI+ codec set differs between Windows editions).
+bool findPngEncoder(CLSID* out)
+{
+    UINT num = 0, bytes = 0;
+    Gdiplus::GetImageEncodersSize(&num, &bytes);
+    if (bytes == 0)
+        return false;
+    std::vector<BYTE> buffer(bytes);
+    auto* codecs = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buffer.data());
+    if (Gdiplus::GetImageEncoders(num, bytes, codecs) != Gdiplus::Status::Ok)
+        return false;
+    for (UINT i = 0; i < num; ++i)
+    {
+        if (codecs[i].MimeType && wcscmp(codecs[i].MimeType, L"image/png") == 0)
+        {
+            *out = codecs[i].Clsid;
+            return true;
+        }
+    }
+    return false;
+}
 
 int gFailures = 0;
 
@@ -137,10 +156,20 @@ bool captureEditorPng(HWND editorHwnd, const std::string& outPathUtf8)
     }
 
     HDC memDc = CreateCompatibleDC(nullptr);
-    HBITMAP bitmap = memDc ? CreateCompatibleBitmap(memDc, w, h) : nullptr;
+    // 24-bit DIB section: opaque RGB, so the saved PNG has no stray alpha.
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 24;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bitmap =
+        memDc ? CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
     if (!memDc || !bitmap)
     {
-        log("could not create a compatible DC/bitmap for capture");
+        log("could not create a memory DC/DIB for capture");
         if (memDc)
             DeleteDC(memDc);
         return false;
@@ -149,22 +178,32 @@ bool captureEditorPng(HWND editorHwnd, const std::string& outPathUtf8)
 
     // PW_RENDERFULLCONTENT forces the window to paint into our DC even though it
     // is off-screen / not on a visible desktop.
-    BOOL painted = PrintWindow(editorHwnd, memDc, PW_RENDERFULLCONTENT);
+    BOOL painted = PrintWindow(editorHwnd, memDc, PW_CLIENTONLY);
+    if (!painted)
+        log("PrintWindow returned FALSE (continuing; pixels may still be painted)");
 
     bool ok = false;
     try
     {
-        Gdiplus::Bitmap bmp(bitmap, (HPALETTE)nullptr);
-        std::wstring out = toWide(outPathUtf8);
-        if (bmp.Save(out.c_str(), &kPngEncoder, nullptr) == Gdiplus::Status::Ok)
+        CLSID pngEncoder{};
+        if (!findPngEncoder(&pngEncoder))
         {
-            ok = true;
-            log(std::string("editor captured to PNG (" + std::to_string(w) + "x" +
-                            std::to_string(h) + ") -> " + outPathUtf8).c_str());
+            log("no PNG encoder reported by GDI+");
         }
         else
         {
-            log("GDI+ reported it could not write the PNG");
+            Gdiplus::Bitmap bmp(bitmap, (HPALETTE)nullptr);
+            std::wstring out = toWide(outPathUtf8);
+            if (bmp.Save(out.c_str(), &pngEncoder, nullptr) == Gdiplus::Status::Ok)
+            {
+                ok = true;
+                log(std::string("editor captured to PNG (" + std::to_string(w) + "x" +
+                                std::to_string(h) + ") -> " + outPathUtf8).c_str());
+            }
+            else
+            {
+                log("GDI+ reported it could not write the PNG");
+            }
         }
     }
     catch (...)
@@ -309,7 +348,13 @@ int main(int argc, char** argv)
     check(processor->setupProcessing(setup) == Steinberg::kResultTrue,
           "processor setupProcessing()");
     check(component->setActive(1) == Steinberg::kResultTrue, "component setActive(true)");
-    check(processor->setProcessing(1) == Steinberg::kResultTrue, "processor setProcessing(true)");
+    // AudioEffect::setProcessing is a no-op that returns kNotImplemented in the
+    // SDK; accept either kResultOk (overridden) or kNotImplemented.
+    {
+        const Steinberg::tresult sp = processor->setProcessing(1);
+        check(sp == Steinberg::kResultTrue || sp == Steinberg::kNotImplemented,
+              "processor setProcessing(true)");
+    }
 
     {
         std::vector<float> inL(kBlockSize, 0.0f), inR(kBlockSize, 0.0f);
@@ -347,7 +392,11 @@ int main(int argc, char** argv)
         check(processor->getTailSamples() == Steinberg::Vst::kNoTail, "processor reports no tail");
     }
 
-    check(processor->setProcessing(0) == Steinberg::kResultTrue, "processor setProcessing(false)");
+    {
+        const Steinberg::tresult sp = processor->setProcessing(0);
+        check(sp == Steinberg::kResultTrue || sp == Steinberg::kNotImplemented,
+              "processor setProcessing(false)");
+    }
     check(component->setActive(0) == Steinberg::kResultTrue, "component setActive(false)");
     component->terminate();
 

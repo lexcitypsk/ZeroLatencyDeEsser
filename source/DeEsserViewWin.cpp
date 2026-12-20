@@ -740,6 +740,29 @@ LRESULT CALLBACK ZdesEditorWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lP
         return 0;
     }
 
+    // PrintWindow() / WM_PRINT ask the window to paint into a caller-supplied
+    // DC (used by the VST3 smoke test to capture the editor to a PNG, and by
+    // some hosts for thumbnails); without this the custom-drawn content would
+    // come out blank.
+    case WM_PRINT:
+    {
+        HDC dc = (HDC)wParam;
+        if (dc)
+        {
+            if (lParam & PRF_CLIENT)
+                self->ZdesOnPaint(dc);
+        }
+        return 0;
+    }
+
+    case WM_PRINTCLIENT:
+    {
+        HDC dc = (HDC)wParam;
+        if (dc)
+            self->ZdesOnPaint(dc);
+        return 0;
+    }
+
     case WM_TIMER:
         if (wParam == kTimerId)
         {

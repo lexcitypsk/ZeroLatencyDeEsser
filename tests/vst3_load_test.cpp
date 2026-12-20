@@ -176,45 +176,76 @@ bool captureEditorPng(HWND editorHwnd, const std::string& outPathUtf8)
     }
     HGDIOBJ oldBitmap = SelectObject(memDc, bitmap);
 
-    // PW_RENDERFULLCONTENT forces the window to paint into our DC even though it
-    // is off-screen / not on a visible desktop.
-    BOOL painted = PrintWindow(editorHwnd, memDc, PW_CLIENTONLY);
-    if (!painted)
-        log("PrintWindow returned FALSE (continuing; pixels may still be painted)");
+    // Ask the editor to paint itself into our DIB DC. PrintWindow is unreliable
+    // for a hidden child window on a headless runner, while WM_PRINTCLIENT goes
+    // straight to the editor's paint routine (the same one WM_PAINT uses).
+    SendMessageW(editorHwnd, WM_PRINTCLIENT, (WPARAM)memDc, PRF_CLIENT);
 
+    // Verify that the editor actually drew something: not all black, and more
+    // than one colour (background + controls/analyzer).
     bool ok = false;
-    try
+    const int stride = ((w * 3 + 3) & ~3);
+    const unsigned char* px = static_cast<const unsigned char*>(bits);
+    long nonBlack = 0;
+    long varied = 0;
+    if (px)
     {
-        CLSID pngEncoder{};
-        if (!findPngEncoder(&pngEncoder))
+        const unsigned char* p0 = px;
+        for (int y = 0; y < h; ++y)
         {
-            log("no PNG encoder reported by GDI+");
-        }
-        else
-        {
-            Gdiplus::Bitmap bmp(bitmap, (HPALETTE)nullptr);
-            std::wstring out = toWide(outPathUtf8);
-            if (bmp.Save(out.c_str(), &pngEncoder, nullptr) == Gdiplus::Status::Ok)
+            const unsigned char* row = px + y * stride;
+            for (int x = 0; x < w; ++x)
             {
-                ok = true;
-                log(std::string("editor captured to PNG (" + std::to_string(w) + "x" +
-                                std::to_string(h) + ") -> " + outPathUtf8).c_str());
-            }
-            else
-            {
-                log("GDI+ reported it could not write the PNG");
+                const unsigned char* p = row + x * 3;
+                if (p[0] || p[1] || p[2])
+                    ++nonBlack;
+                if (p[0] != p0[0] || p[1] != p0[1] || p[2] != p0[2])
+                    ++varied;
             }
         }
     }
-    catch (...)
+    log(std::string("capture pixels: non-black=" + std::to_string(nonBlack) + "/" +
+                    std::to_string((long)w * h) + ", varied=" + std::to_string(varied))
+            .c_str());
+    const bool painted = nonBlack > (long)w * h / 2 && varied > 1000;
+    if (!painted)
+        log("editor painted a blank/uniform frame");
+
+    if (painted)
     {
-        log("GDI+ exception while saving PNG");
+        try
+        {
+            CLSID pngEncoder{};
+            if (!findPngEncoder(&pngEncoder))
+            {
+                log("no PNG encoder reported by GDI+");
+            }
+            else
+            {
+                Gdiplus::Bitmap bmp(bitmap, (HPALETTE)nullptr);
+                std::wstring out = toWide(outPathUtf8);
+                if (bmp.Save(out.c_str(), &pngEncoder, nullptr) == Gdiplus::Status::Ok)
+                {
+                    ok = true;
+                    log(std::string("editor captured to PNG (" + std::to_string(w) + "x" +
+                                    std::to_string(h) + ") -> " + outPathUtf8).c_str());
+                }
+                else
+                {
+                    log("GDI+ reported it could not write the PNG");
+                }
+            }
+        }
+        catch (...)
+        {
+            log("GDI+ exception while saving PNG");
+        }
     }
 
     SelectObject(memDc, oldBitmap);
     DeleteObject(bitmap);
     DeleteDC(memDc);
-    return painted && ok;
+    return ok;
 }
 
 } // namespace
@@ -463,18 +494,14 @@ int main(int argc, char** argv)
                     }
                     UpdateWindow(editorHwnd);
 
-                    bool captured = captureEditorPng(editorHwnd, pngPath);
-                    // The capture is a "proof for inspection" step: a headless CI
-                    // runner may lack a display to rasterize into, which is an
-                    // environment quirk rather than a plug-in defect, so a failed
-                    // capture is reported loudly but does not fail the build on its
-                    // own. The checks above already prove the editor was created.
-                    if (captured)
-                        log("editor rendered and captured to PNG");
-                    else
-                        std::printf("WARN: editor render/capture did not complete "
-                                    "(likely no display on this runner); the editor was "
-                                    "still created and is live\n");
+                    // Rendering is part of the editor contract: WM_PAINT and
+                    // WM_PRINTCLIENT share the same paint routine, so a blank
+                    // capture means the GDI+ editor is broken, not just that CI
+                    // lacks a display.
+                    const bool captured = captureEditorPng(editorHwnd, pngPath);
+                    check(captured, "editor rendered and captured to a non-blank 560x480 PNG");
+                    if (!captured)
+                        log("NOTE: editor capture failed (see pixels / GDI+ messages above)");
                     std::fflush(stdout);
 
                     // --- 5. Drive the controls through window messages -----

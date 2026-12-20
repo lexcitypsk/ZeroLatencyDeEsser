@@ -1110,7 +1110,19 @@ void DeEsserViewWin::ZdesOnPaint(HDC dc)
     if (!memDc)
         return;
 
-    HBITMAP bitmap = CreateCompatibleBitmap(dc, width, height);
+    // Explicit 32-bit top-down DIB section: CreateCompatibleBitmap(dc) would
+    // follow the format of whatever bitmap happens to be selected in dc, which
+    // can be monochrome when dc is a memory DC (e.g. a host/PrintWindow capture
+    // passing its own backing store).
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* dibBits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, &dibBits, nullptr, 0);
     if (!bitmap)
     {
         DeleteDC(memDc);
